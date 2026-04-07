@@ -213,33 +213,33 @@ graph TB
         direction TB
 
         subgraph "Core Quantization"
-            CB[codebook.py<br/>Lloyd-Max on Beta PDF]
-            ROT[rotation.py<br/>QR rotation + QJL matrix]
-            QMSE[quantizer.py::TurboQuantMSE<br/>Rotate → Scalar Quantize → Pack]
-            QPROD[quantizer.py::TurboQuantProd<br/>MSE@(b-1) + QJL@1-bit residual]
+            CB["codebook.py<br/>Lloyd-Max on Beta PDF"]
+            ROT["rotation.py<br/>QR rotation + QJL matrix"]
+            QMSE["quantizer.py::TurboQuantMSE<br/>Rotate -> Scalar Quantize -> Pack"]
+            QPROD["quantizer.py::TurboQuantProd<br/>MSE at (b-1) + QJL 1-bit residual"]
         end
 
         subgraph "KV Cache Layer"
-            KVC[kv_cache.py::TurboQuantKVCache<br/>Key: TQ_Prod, Value: GroupQuant<br/>Buffer: recent unquantized tokens]
-            VQ[kv_cache.py::quantize_values<br/>Asymmetric group quantization]
+            KVC["kv_cache.py::TurboQuantKVCache<br/>Key: TQ_Prod, Value: GroupQuant<br/>Buffer: recent unquantized tokens"]
+            VQ["kv_cache.py::quantize_values<br/>Asymmetric group quantization"]
         end
 
         subgraph "Modular Serving Stack"
-            CAP[capture.py<br/>RingBuffer + KVCaptureEngine]
-            STORE[store.py<br/>CompressedKVStore<br/>Chunked, lazy flatten]
-            SCORE[score.py<br/>compute_hybrid_attention<br/>Compressed + Exact merge]
+            CAP["capture.py<br/>RingBuffer + KVCaptureEngine"]
+            STORE["store.py<br/>CompressedKVStore<br/>Chunked, lazy flatten"]
+            SCORE["score.py<br/>compute_hybrid_attention<br/>Compressed + Exact merge"]
         end
 
         subgraph "Triton Kernels"
-            TK1[triton_kernels.py<br/>MSE score kernel]
-            TK2[triton_kernels.py<br/>QJL score kernel]
-            TK3[triton_kernels.py<br/>Fused decode kernel]
+            TK1["triton_kernels.py<br/>MSE score kernel"]
+            TK2["triton_kernels.py<br/>QJL score kernel"]
+            TK3["triton_kernels.py<br/>Fused decode kernel"]
         end
 
         subgraph "vLLM Integration"
-            VLLM_NEW[integration/vllm.py<br/>New modular adapter<br/>Modes: off|capture_only|hybrid|full_tq]
-            VLLM_OLD[vllm_attn_backend.py<br/>Legacy compat shim<br/>Modes: accumulate|shadow|active]
-            NOALLOC[vllm_attn_backend.py<br/>enable_no_alloc<br/>Patches Executor + get_kv_cache_specs]
+            VLLM_NEW["integration/vllm.py<br/>New modular adapter<br/>Modes: off, capture_only, hybrid, full_tq"]
+            VLLM_OLD["vllm_attn_backend.py<br/>Legacy compat shim<br/>Modes: accumulate, shadow, active"]
+            NOALLOC["vllm_attn_backend.py<br/>enable_no_alloc<br/>Patches Executor + get_kv_cache_specs"]
         end
     end
 
