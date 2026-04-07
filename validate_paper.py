@@ -27,6 +27,7 @@ FAIL = 0
 def run(name, fn):
     global PASS, FAIL
     try:
+        # Execute one validation function and tally a simple pass/fail summary.
         fn()
         print(f"  PASS  {name}")
         PASS += 1
@@ -40,8 +41,13 @@ def run(name, fn):
 # ---------- 1. MSE distortion (Theorem 1) ----------
 
 def test_mse_distortion_bounds():
-    """Paper Theorem 1: MSE <= sqrt(3)*pi/2 * 1/4^b per coordinate.
-    Bounds: b=1: 0.360, b=2: 0.117, b=3: 0.030, b=4: 0.009"""
+    """Original: Paper Theorem 1: MSE <= sqrt(3)*pi/2 * 1/4^b per coordinate.
+    Original bounds: b=1: 0.360, b=2: 0.117, b=3: 0.030, b=4: 0.009.
+    Claim: Theorem 1 per-coordinate MSE bound is respected.
+    Setup: Unit-norm random vectors with d=128, N=10000, bits in {1,2,3,4}.
+    Metric: Empirical per-coordinate MSE of TurboQuantMSE reconstruction.
+    Pass: MSE <= 1.15 * paper bound for each bit-width.
+    """
     from turboquant.quantizer import TurboQuantMSE
 
     d = 128
@@ -60,7 +66,12 @@ def test_mse_distortion_bounds():
 
 
 def test_mse_codebook_table1():
-    """Validate codebook total MSE values match paper Table 1."""
+    """Original: Validate codebook total MSE values match paper Table 1.
+    Claim: Lloyd-Max codebook MSE is consistent with paper Table 1.
+    Setup: Load cached/generated codebooks for d=128 and bits in {1,2,3,4}.
+    Metric: Ratio between implementation mse_total and paper reference value.
+    Pass: Ratio is within [0.85, 1.20] for every bit-width.
+    """
     from turboquant.codebook import get_codebook
 
     # Paper Table 1 values are total MSE for d-dimensional unit vector
@@ -77,7 +88,12 @@ def test_mse_codebook_table1():
 # ---------- 2. Unbiasedness (Theorem 2) ----------
 
 def test_prod_unbiased():
-    """Paper Theorem 2: E[<y, x_tilde>] = <y, x>"""
+    """Original: Paper Theorem 2: E[<y, x_tilde>] = <y, x>.
+    Claim: Inner-product estimator is approximately unbiased (Theorem 2).
+    Setup: Random x/y with d=128, N=5000, bits in {2,3,4}, 20 random seeds.
+    Metric: Mean bias of estimated minus true inner products across keys.
+    Pass: Absolute mean bias < 0.05 for each bit-width.
+    """
     from turboquant.quantizer import TurboQuantProd
 
     d = 128
@@ -85,14 +101,17 @@ def test_prod_unbiased():
     n_trials = 20
 
     for bits in [2, 3, 4]:
+        # Use multiple random seeds to estimate expectation over quantizer randomness.
         biases = []
         for trial in range(n_trials):
             q = TurboQuantProd(dim=d, bits=bits, device="cpu", seed=trial * 100)
             x = torch.randn(1, 1, N, d)
             y = torch.randn(1, 1, 1, d)
 
+            # True inner products per key token.
             true_ip = (y * x).sum(dim=-1)  # (1, 1, N)
             key_q = q.quantize(x)
+            # Estimated inner products from quantized keys.
             est_ip = q.attention_score(y, key_q)  # (1, 1, 1, N)
             bias = (est_ip.squeeze() - true_ip.squeeze()).mean().item()
             biases.append(bias)
@@ -106,13 +125,19 @@ def test_prod_unbiased():
 # ---------- 3. Inner-product distortion (Theorem 3) ----------
 
 def test_prod_distortion_scaling():
-    """Paper Theorem 3: D_prod <= sqrt(3)*pi^2*||y||^2/d * 1/4^b.
-    Distortion should decrease ~4x when adding 1 bit."""
+    """Original: Paper Theorem 3: D_prod <= sqrt(3)*pi^2*||y||^2/d * 1/4^b.
+    Original: Distortion should decrease ~4x when adding 1 bit.
+    Claim: Inner-product distortion decreases with additional bits (Theorem 3 trend).
+    Setup: Random x/y with d=128, N=2000, bits in {2,3,4}.
+    Metric: MSE between estimated and true inner products at each bit-width.
+    Pass: Distortion ratios (2->3 and 3->4) are both > 2.0.
+    """
     from turboquant.quantizer import TurboQuantProd
 
     d = 128
     N = 2000
 
+    # Store MSE of estimated inner products at each bit-width.
     distortions = {}
     for bits in [2, 3, 4]:
         q = TurboQuantProd(dim=d, bits=bits, device="cpu", seed=42)
@@ -138,7 +163,12 @@ def test_prod_distortion_scaling():
 # ---------- 4. Attention recall@k at scale ----------
 
 def test_recall_at_scale():
-    """Recall@8 with d=128, N=4096 (realistic LLM KV size)."""
+    """Original: Recall@8 with d=128, N=4096 (realistic LLM KV size).
+    Claim: Quantized attention preserves top-k retrieval quality at scale.
+    Setup: d=128, N=4096 keys, 32 queries, evaluate bits in {3,4}.
+    Metric: Mean recall@8 between true and quantized top-k token sets.
+    Pass: 3-bit >= 0.40, 4-bit >= 0.55, and 4-bit > 3-bit.
+    """
     from turboquant.quantizer import TurboQuantProd
 
     d = 128
@@ -146,6 +176,7 @@ def test_recall_at_scale():
     n_queries = 32
     k = 8
 
+    # Average set-overlap recall@k across queries.
     results = {}
     for bits in [3, 4]:
         q = TurboQuantProd(dim=d, bits=bits, device="cpu", seed=42)
@@ -175,7 +206,12 @@ def test_recall_at_scale():
 # ---------- 5. Needle-in-haystack at multiple depths ----------
 
 def test_needle_retrieval_depths():
-    """Needle retrieval at different positions in a 4096-token context."""
+    """Original: Needle retrieval at different positions in a 4096-token context.
+    Claim: A strong inserted key remains top-1 retrievable after compression.
+    Setup: N=4096, 4 KV heads, bits in {3,4}, needle inserted at 5 depths.
+    Metric: Argmax token index for each head using needle-as-query similarity.
+    Pass: Top index exactly equals needle position for all heads/depths/bits.
+    """
     from turboquant.store import CompressedKVStore
 
     d = 128
@@ -194,15 +230,18 @@ def test_needle_retrieval_depths():
             keys = torch.randn(N, H_kv, d) * 0.02
             values = torch.randn(N, H_kv, d)
 
+            # Build a high-magnitude "needle" key so top-1 retrieval should be unambiguous.
             needle_key = torch.randn(1, H_kv, d) * 3.0
             keys[needle_pos] = needle_key.squeeze(0)
 
             store.append_chunk(keys, values)
 
             flat = store.get_flat_cache()
+            # Read back dequantized keys from compressed storage for direct retrieval check.
             k_dequant = store.quantizer.dequantize(flat.prod_q)
 
             query_vec = needle_key.squeeze(0).unsqueeze(0)
+            # Compute per-head similarity against every token in context.
             scores = torch.bmm(
                 query_vec.float().transpose(0, 1),
                 k_dequant.float().transpose(1, 2),
@@ -215,7 +254,12 @@ def test_needle_retrieval_depths():
 
 
 def test_needle_chunked_8192():
-    """Needle retrieval in 8192 tokens split across multiple chunks."""
+    """Original: Needle retrieval in 8192 tokens split across multiple chunks.
+    Claim: Chunked append/flatten path preserves retrieval correctness.
+    Setup: N=8192 split into 1024-token chunks, 2 KV heads, 3-bit keys.
+    Metric: Top-1 retrieved index after flattening compressed chunks.
+    Pass: Top index equals the inserted needle position for every head.
+    """
     from turboquant.store import CompressedKVStore
 
     d = 128
@@ -234,6 +278,7 @@ def test_needle_chunked_8192():
     needle_key = torch.randn(1, H_kv, d) * 3.0
     all_keys[needle_pos] = needle_key.squeeze(0)
 
+    # Append chunk-by-chunk to validate cross-chunk flatten/concat correctness.
     for i in range(0, total, chunk_size):
         store.append_chunk(all_keys[i:i+chunk_size], all_values[i:i+chunk_size])
 
@@ -254,7 +299,12 @@ def test_needle_chunked_8192():
 # ---------- 6. Compression ratio ----------
 
 def test_compression_ratio():
-    """Verify compression matches claimed 2.6x for 3-bit keys + 2-bit values."""
+    """Original: Verify compression matches claimed 2.6x for 3-bit keys + 2-bit values.
+    Claim: Effective storage is meaningfully smaller than fp16 KV baseline.
+    Setup: d=128, H_kv=8, N=4096 with 3-bit keys and 2-bit values.
+    Metric: Compression ratio = fp16_bytes / compressed_bytes.
+    Pass: Ratio is within a sanity window (2.0x, 8.0x).
+    """
     from turboquant.store import CompressedKVStore
 
     d = 128
@@ -271,6 +321,7 @@ def test_compression_ratio():
     store.append_chunk(k, v)
 
     tq_bytes = store.memory_bytes()
+    # Baseline fp16 K+V bytes: N * heads * dim * bytes(fp16) * 2 tensors (K and V).
     fp16_bytes = N * H_kv * d * 2 * 2  # K+V in FP16
     ratio = fp16_bytes / tq_bytes
 
@@ -282,7 +333,12 @@ def test_compression_ratio():
 # ---------- 7. Rank correlation at scale ----------
 
 def test_rank_correlation_scale():
-    """Spearman rank correlation at d=128, N=2048."""
+    """Original: Spearman rank correlation at d=128, N=2048.
+    Claim: Quantized scores preserve relative ranking of tokens.
+    Setup: d=128, N=2048, single query, bits in {3,4}.
+    Metric: Correlation between true and quantized rank vectors.
+    Pass: Correlation > 0.75 for 3-bit and > 0.90 for 4-bit.
+    """
     from turboquant.quantizer import TurboQuantProd
 
     d = 128
@@ -297,6 +353,7 @@ def test_rank_correlation_scale():
         key_q = q.quantize(keys)
         tq_scores = q.attention_score(query, key_q).squeeze()
 
+        # Rank->rank correlation approximates ordering fidelity of attention logits.
         true_ranks = true_scores.argsort().argsort().float()
         tq_ranks = tq_scores.argsort().argsort().float()
         corr = torch.corrcoef(torch.stack([true_ranks, tq_ranks]))[0, 1].item()
@@ -316,6 +373,7 @@ if __name__ == "__main__":
     print("=" * 60)
 
     print()
+    # Group tests by claim category so failures are easy to triage.
     print("-- Theorem 1: MSE Distortion Bounds --")
     run("MSE distortion <= paper bound (b=1..4)", test_mse_distortion_bounds)
     run("Codebook MSE matches Table 1", test_mse_codebook_table1)
